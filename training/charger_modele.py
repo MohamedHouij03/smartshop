@@ -11,10 +11,10 @@ import mlflow.sklearn
 # 2. RECHERCHER LE MEILLEUR RUN
 # -----------------------------------------------------
 
-# Récupérer les runs classés par F1-score décroissant
+# Récupérer les runs classés par F1-score de validation croisée décroissant
 runs = mlflow.search_runs(
     experiment_names=["smartshop-purchase-prediction"],
-    order_by=["metrics.f1 DESC"]
+    order_by=["metrics.cv_f1 DESC"]
 )
 
 # Vérifier que des runs existent
@@ -44,6 +44,7 @@ modele = mlflow.sklearn.load_model(model_uri)
 print("Meilleur modèle chargé avec succès !")
 print("Nom :", meilleur_run["tags.mlflow.runName"])
 print("Run ID :", run_id)
+print("CV F1-score :", round(meilleur_run["metrics.cv_f1"], 4))
 print("F1-score :", round(meilleur_run["metrics.f1"], 4))
 print("ROC-AUC :", round(meilleur_run["metrics.roc_auc"], 4))
 

@@ -12,10 +12,10 @@ import pandas as pd
 # -----------------------------------------------------
 
 # Rechercher tous les runs de notre expérience
-# et les classer par F1-score décroissant
+# et les classer par F1-score de validation croisée décroissant
 runs = mlflow.search_runs(
     experiment_names=["smartshop-purchase-prediction"],
-    order_by=["metrics.f1 DESC"]
+    order_by=["metrics.cv_f1 DESC"]
 )
 
 
@@ -35,6 +35,7 @@ else:
     resultats = runs[
         [
             "tags.mlflow.runName",
+            "metrics.cv_f1",
             "metrics.accuracy",
             "metrics.precision",
             "metrics.recall",
@@ -46,6 +47,7 @@ else:
     # Renommer les colonnes pour faciliter la lecture
     resultats.columns = [
         "Modele",
+        "CV F1-score",
         "Accuracy",
         "Precision",
         "Recall",
@@ -60,11 +62,12 @@ else:
     # 5. IDENTIFICATION DU MEILLEUR MODELE
     # -------------------------------------------------
 
-    # Récupérer le run ayant le meilleur F1-score
+    # Récupérer le run ayant le meilleur F1-score de validation croisée
     meilleur_run = runs.iloc[0]
 
     print("\nMEILLEUR MODELE :")
     print("Nom :", meilleur_run["tags.mlflow.runName"])
     print("Run ID :", meilleur_run["run_id"])
+    print("CV F1-score :", round(meilleur_run["metrics.cv_f1"], 4))
     print("F1-score :", round(meilleur_run["metrics.f1"], 4))
     print("ROC-AUC :", round(meilleur_run["metrics.roc_auc"], 4))
