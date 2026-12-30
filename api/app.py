@@ -3,15 +3,15 @@
 
 from typing import Literal
 
-import mlflow.sklearn
+import joblib
 import pandas as pd
 from fastapi import FastAPI
 from pydantic import BaseModel, ConfigDict, Field
 
 # Load the champion once, when the API starts.
 # It is a Pipeline: encoding + scaling + classifier.
-model = mlflow.sklearn.load_model("models:/smartshop-purchase-prediction@champion")
 
+model = joblib.load("models/champion/model.pkl")
 app = FastAPI(title="SmartShop API")
 
 
