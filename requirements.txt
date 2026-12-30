@@ -1,0 +1,10 @@
+# Manipulation et analyse des données
+pandas
+numpy
+
+# Machine Learning
+scikit-learn
+
+# Visualisation
+matplotlib
+seaborn
