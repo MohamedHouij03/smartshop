@@ -2,6 +2,7 @@
 
 from unittest.mock import Mock, patch
 
+import joblib
 import mlflow.sklearn
 import numpy as np
 import pandas as pd
@@ -14,9 +15,9 @@ fake_model = Mock()
 fake_model.predict.return_value = np.array([1])
 fake_model.predict_proba.return_value = np.array([[0.13, 0.87]])
 
-with patch("mlflow.sklearn.load_model", return_value=fake_model):
+with patch("joblib.load", return_value=fake_model):
     import api.app as api
-
+    
 client = TestClient(api.app)
 
 valid_session = api.ShoppingSession.model_config["json_schema_extra"]["example"]
