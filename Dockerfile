@@ -1,30 +1,33 @@
-# Image Python officielle
+
 FROM python:3.11-slim
 
-# Dossier de travail dans le conteneur
 WORKDIR /app
 
-# Configuration Python
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
-# Dépendances système
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    && rm -rf /var/lib/apt/lists/*
+# Create a non-root application user
+RUN groupadd --system --gid 10001 smartshop && \
+    useradd --system --uid 10001 --gid smartshop \
+    --create-home smartshop && \
+    mkdir -p /mlflow/artifacts && \
+    chown -R smartshop:smartshop /mlflow
 
-# Installation des dépendances Python
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Install locked dependencies from binary wheels only
+COPY requirements.lock.txt .
 
-# Copie du code de l'API
-COPY api/ ./api/
+RUN pip install --no-cache-dir \
+    --only-binary=:all: \
+    --require-hashes \
+    -r requirements.lock.txt
 
-# Copie du modèle champion
-COPY models/champion/ ./models/champion/
+# Copy existing application and champion model
+COPY --chown=smartshop:smartshop api/ ./api/
+COPY --chown=smartshop:smartshop models/champion/ ./models/champion/
 
-# Port de FastAPI
+# Run application without root privileges
+USER smartshop
+
 EXPOSE 8000
 
-# Démarrage de l'API
 CMD ["uvicorn", "api.app:app", "--host", "0.0.0.0", "--port", "8000"]
