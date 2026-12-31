@@ -270,13 +270,79 @@ The tests cover:
 - Input validation.
 - Prediction response format.
 - Real model prediction when a locally registered MLflow champion is available.
+- Quality and prediction of the exported champion model (`tests/test_champion.py`).
 
 The real model test is skipped if the required MLflow model is not registered on the local machine.
+
+## CI/CD — GitHub Actions and GHCR
+
+**CI (Continuous Integration)** means that every change is tested automatically. **CD** here means Continuous Delivery: when the checks pass, a Docker image that is ready to use is published automatically.
+
+The pipeline is defined in `.github/workflows/ci.yml`:
+
+```text
+Push to GitHub → Install dependencies → Run pytest → Build Docker image → Publish to GHCR
+```
+
+### When It Runs
+
+GitHub Actions starts the pipeline automatically:
+
+| Event | Tests | Docker build | Publish to GHCR |
+|---|---|---|---|
+| Push to `feature/**` | Yes | Yes | No |
+| Pull request to `develop` | Yes | Yes | No |
+| Push to `develop` (including a merged pull request) | Yes | Yes | Yes |
+
+### Job 1: `test`
+
+This job installs the exact packages from `requirements.lock.txt` on Python 3.11 and runs `python -m pytest -v`. The tests check the API, the input validation and the exported champion model. If a test fails, the pipeline stops and nothing is built or published.
+
+### Job 2: `docker`
+
+This job only starts if all the tests pass:
+
+1. It builds the image with the project's `Dockerfile`.
+2. It starts the container and calls `/health`. The API loads the model when it starts, so this check fails if the model is missing from the image.
+3. After a push to `develop`, it publishes the image to GHCR.
+
+Only `develop` publishes, because it contains the code that the team has already reviewed and merged. Unfinished work on a feature branch can never replace the `latest` image.
+
+### GitHub Container Registry (GHCR)
+
+GHCR is GitHub's storage service for Docker images. Each published image has two tags:
+- `latest`: the most recent version of `develop`.
+- The commit hash: shows exactly which code is in the image, and makes it possible to go back to an older version.
+
+Download and run the published image:
+
+```powershell
+docker pull ghcr.io/mohamedhouij03/smartshop:latest
+docker run --rm -p 8000:8000 ghcr.io/mohamedhouij03/smartshop:latest
+```
+
+Then open http://localhost:8000/docs.
+
+### See the Results on GitHub
+
+- **Pipeline runs:** the **Actions** tab of the repository. Click a run, then a job, to read its logs.
+- **Published image:** the **Packages** section on the main page of the repository.
+
+### GitHub Settings
+
+No password or secret has to be created: the pipeline uses the temporary `GITHUB_TOKEN` that GitHub creates for each run. If something is blocked, check these settings:
+
+- **The pipeline does not start:** in **Settings → Actions → General**, actions must be allowed, including those from `docker/*`.
+- **Publishing is refused (403 error):** if the `smartshop` package was already created by hand, open its **Package settings → Manage Actions access** and add this repository with the **Write** role.
+- **`docker pull` is refused:** the package is private. Change it in **Package settings → Change visibility**.
 
 ## Project Structure
 
 ```text
 smartshop/
+│
+├── .github/workflows/
+│   └── ci.yml                  CI/CD pipeline
 │
 ├── api/
 │   └── app.py                  FastAPI application
@@ -304,7 +370,8 @@ smartshop/
 │   └── train_autolog.py        MLflow autolog example
 │
 ├── tests/
-│   └── test_api.py             API tests
+│   ├── test_api.py             API tests
+│   └── test_champion.py        Exported champion model tests
 │
 ├── data_preparation.py         Data cleaning and splitting
 ├── online_shoppers_intention.csv
@@ -326,11 +393,11 @@ smartshop/
 | Joblib | Loading the exported model |
 | Docker | API containerization |
 | Pytest | Automated testing |
+| GitHub Actions | CI/CD pipeline |
+| GHCR | Docker image registry |
 
 ## Future Work
 
 The project can be extended with:
-- Continuous Integration and Continuous Deployment (CI/CD).
-- Automated Docker image building and publishing.
 - Automated API deployment.
 - Model monitoring and performance tracking.
