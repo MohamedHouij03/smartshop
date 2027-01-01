@@ -16,6 +16,37 @@ The project includes:
 - Docker containerization of the API and the champion model.
 - Automated testing with pytest.
 
+## MLOps Architecture
+
+We export the champion model and commit it alongside the FastAPI code. A push to `develop` triggers two independent pipelines that test and package that saved model.
+
+```mermaid
+flowchart TD
+    subgraph Training["Training and model selection"]
+        Data["Online shopping sessions"] --> Split["Prepare data and split into training and test sets"]
+        Split --> Train["Train Logistic Regression and Random Forest"]
+        Train --> Runs["Log parameters, metrics and models in MLflow"]
+        Runs -->|Highest mean F1 across five folds| Registry["MLflow Model Registry · champion"]
+    end
+
+    Registry -->|Export| Model["models/champion/model.pkl"]
+    Model --> Repo["GitHub repository"]
+    API["FastAPI code"] --> Repo
+
+    subgraph Delivery["Continuous integration and delivery"]
+        Repo --> Push["Push to develop"]
+        Push --> Actions["GitHub Actions"]
+        Push -->|GitHub webhook| Jenkins["Jenkins"]
+        Actions --> Tests["Run pytest in each pipeline"]
+        Jenkins --> Tests
+        Tests --> Build["Build Docker image with FastAPI and the champion model"]
+        Build --> Check["Start a container and check /health"]
+        Check -->|Passed| GHCR["Publish image to GitHub Container Registry"]
+    end
+
+    GHCR -->|docker pull and docker run| Service["SmartShop API · /health and /predict"]
+```
+
 ## Installation
 
 You need Python 3.11 or newer. The commands below are for Windows PowerShell.
@@ -67,6 +98,9 @@ Run both scripts again after any change to the training code.
 The saved model is a scikit-learn Pipeline containing preprocessing, encoding, scaling and classification steps. It accepts raw session data directly.
 
 ### Model Selection
+
+The dataset is imbalanced, with fewer purchasing sessions than non-purchasing sessions.
+We chose F1-score because it balances precision and recall for buyers, while accuracy alone can be high even when a model misses most buyers.
 
 The champion model is selected using 5-fold cross-validation F1-score on the training set. The test set is used only for final evaluation.
 
