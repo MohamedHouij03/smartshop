@@ -270,13 +270,184 @@ The tests cover:
 - Input validation.
 - Prediction response format.
 - Real model prediction when a locally registered MLflow champion is available.
+- Quality and prediction of the exported champion model (`tests/test_champion.py`).
 
 The real model test is skipped if the required MLflow model is not registered on the local machine.
+
+## CI/CD — GitHub Actions and GHCR
+
+**CI (Continuous Integration)** means that every change is tested automatically. **CD** here means Continuous Delivery: when the checks pass, a Docker image that is ready to use is published automatically.
+
+The pipeline is defined in `.github/workflows/ci.yml`:
+
+```text
+Push to GitHub → Install dependencies → Run pytest → Build Docker image → Publish to GHCR
+```
+
+### When It Runs
+
+GitHub Actions starts the pipeline automatically:
+
+| Event | Tests | Docker build | Publish to GHCR |
+|---|---|---|---|
+| Push to `feature/**` | Yes | Yes | No |
+| Pull request to `develop` | Yes | Yes | No |
+| Push to `develop` (including a merged pull request) | Yes | Yes | Yes |
+
+### Job 1: `test`
+
+This job installs the exact packages from `requirements.lock.txt` on Python 3.11 and runs `python -m pytest -v`. The tests check the API, the input validation and the exported champion model. If a test fails, the pipeline stops and nothing is built or published.
+
+### Job 2: `docker`
+
+This job only starts if all the tests pass:
+
+1. It builds the image with the project's `Dockerfile`.
+2. It starts the container and calls `/health`. The API loads the model when it starts, so this check fails if the model is missing from the image.
+3. After a push to `develop`, it publishes the image to GHCR.
+
+Only `develop` publishes, because it contains the code that the team has already reviewed and merged. Unfinished work on a feature branch can never replace the `latest` image.
+
+### GitHub Container Registry (GHCR)
+
+GHCR is GitHub's storage service for Docker images. Each published image has two tags:
+- `latest`: the most recent version of `develop`.
+- The commit hash: shows exactly which code is in the image, and makes it possible to go back to an older version.
+
+Download and run the published image:
+
+```powershell
+docker pull ghcr.io/mohamedhouij03/smartshop:latest
+docker run --rm -p 8000:8000 ghcr.io/mohamedhouij03/smartshop:latest
+```
+
+Then open http://localhost:8000/docs.
+
+### See the Results on GitHub
+
+- **Pipeline runs:** the **Actions** tab of the repository. Click a run, then a job, to read its logs.
+- **Published image:** the **Packages** section on the main page of the repository.
+
+### GitHub Settings
+
+No password or secret has to be created: the pipeline uses the temporary `GITHUB_TOKEN` that GitHub creates for each run. If something is blocked, check these settings:
+
+- **The pipeline does not start:** in **Settings → Actions → General**, actions must be allowed, including those from `docker/*`.
+- **Publishing is refused (403 error):** if the `smartshop` package was already created by hand, open its **Package settings → Manage Actions access** and add this repository with the **Write** role.
+- **`docker pull` is refused:** the package is private. Change it in **Package settings → Change visibility**.
+
+## Jenkins CI/CD Pipeline
+
+Jenkins is an automation server that we run ourselves. After each push, it tests SmartShop, builds the Docker image, checks it and publishes it to GHCR.
+
+```text
+GitHub push → Webhook → Jenkins → pytest → Docker build → Container check → GHCR
+```
+
+### Jenkins and GitHub Actions
+
+Both run the same steps on the same code. The difference is where they run:
+
+| | GitHub Actions | Jenkins |
+|---|---|---|
+| Runs on | GitHub's servers | Our own computer |
+| Defined in | `.github/workflows/ci.yml` | `Jenkinsfile` |
+| Started by | GitHub directly | A webhook sent by GitHub |
+| GHCR login | Automatic `GITHUB_TOKEN` | Token saved in Jenkins Credentials |
+| Published tags | `latest` and the commit hash | `latest` and `jenkins-` + the commit hash |
+
+After a push to `develop`, both publish `latest`. They build the same code, so it does not matter which one finishes last.
+
+### The Jenkinsfile
+
+A `Jenkinsfile` describes the pipeline as code. It is saved in the repository, so every change to the pipeline is versioned like the rest of the project.
+
+| Stage | What it does |
+|---|---|
+| Checkout | Downloads the code from GitHub |
+| Install Dependencies | Installs `requirements.lock.txt` in a Python 3.11 container, with verified hashes |
+| Automated Tests | Runs `python -m pytest -v` |
+| Build Docker Image | Builds the image with the project's `Dockerfile` |
+| Verify the Container | Starts the image, calls `/health`, then always removes the container |
+| Publish to GHCR | Pushes the image, only for the `develop` branch |
+
+If a stage fails, the next ones do not run, so a broken version is never published.
+
+### Start Jenkins
+
+We use the Jenkins server from our MLOps lab, which runs in Docker. From the folder that contains its `docker-compose.yml`:
+
+```powershell
+docker compose up -d
+```
+
+The dashboard is at http://localhost:8080.
+
+Another Jenkins server also works if it has:
+- The Docker command line and access to Docker (`/var/run/docker.sock`).
+- The plugins `git`, `github`, `github-branch-source`, `workflow-aggregator`, `docker-workflow`, `credentials-binding` and `pipeline-stage-view`.
+
+**Security:** access to the Docker socket gives Jenkins full control of Docker on the computer. For this reason, Jenkins only builds branches of this repository, never pull requests from forks, and it must not be exposed on the internet.
+
+### Credentials
+
+Add both in **Manage Jenkins → Credentials → System → Global credentials**. They are never written in the code.
+
+| ID | Kind | Content |
+|---|---|---|
+| `ghcr` | Username with password | GitHub username, and a personal access token (classic) with only the `write:packages` permission |
+| `github-webhook` | Secret text | A long random text, also entered in the GitHub webhook |
+
+Create the token with this link, which selects only the required permission: https://github.com/settings/tokens/new?scopes=write:packages
+
+Then, in **Manage Jenkins → System → GitHub → Shared secrets**, select `github-webhook` with the `SHA-256` algorithm. Jenkins then refuses any webhook that is not signed with this secret.
+
+### Create the Job
+
+1. **New Item** → name `smartshop` → **Multibranch Pipeline**. This job type finds the branches by itself and tells the `Jenkinsfile` which branch is being built.
+2. **Branch Sources → Add source → GitHub**: select the `ghcr` credential and enter `https://github.com/MohamedHouij03/smartshop`.
+3. **Behaviours**:
+   - *Discover branches*: choose **All branches**.
+   - Remove both *Discover pull requests* behaviours.
+   - Add *Filter by name (with wildcards)* and include `develop feature/*`.
+4. **Save**. Jenkins scans the repository and builds the branches that contain a `Jenkinsfile`.
+
+### GitHub Webhook
+
+A webhook is a message that GitHub sends after each push. GitHub cannot reach `localhost`, so the message goes through [smee.io](https://smee.io), a relay recommended by GitHub for development. Jenkins itself stays private.
+
+1. Open https://smee.io/new and copy the channel address.
+2. Start the relay and keep the window open (Node.js is required):
+
+   ```powershell
+   npx smee-client@5.0.0 --url https://smee.io/YOUR_CHANNEL --target http://localhost:8080/github-webhook//
+   ```
+
+   The two `/` at the end are needed, because the relay removes one.
+3. On GitHub, open **Settings → Webhooks → Add webhook**:
+   - **Payload URL:** the smee.io address
+   - **Content type:** `application/json`
+   - **Secret:** the same text as `github-webhook`
+   - **Events:** *Just the push event*
+
+After a push, the relay window must show `POST http://localhost:8080/github-webhook/ - 200`. A `400` means that the two secrets are different. GitHub always shows a green check, because it only sees the answer of smee.io.
+
+Anyone who knows the smee.io address can read the messages, so do not publish it, and use it only for this public project.
+
+### Demonstration
+
+1. Show the `smartshop` job and its branches in the Jenkins dashboard.
+2. Push a small change to a `feature/` branch: the build starts by itself, and *Publish to GHCR* is skipped.
+3. Merge it into `develop`: all the stages run, and the image appears in the **Packages** section on GitHub.
+4. To show the protection, make a test fail on a `feature/` branch: the Docker stages do not run.
 
 ## Project Structure
 
 ```text
 smartshop/
+│
+├── .github/workflows/
+│   └── ci.yml                  CI/CD pipeline
 │
 ├── api/
 │   └── app.py                  FastAPI application
@@ -304,12 +475,14 @@ smartshop/
 │   └── train_autolog.py        MLflow autolog example
 │
 ├── tests/
-│   └── test_api.py             API tests
+│   ├── test_api.py             API tests
+│   └── test_champion.py        Exported champion model tests
 │
 ├── data_preparation.py         Data cleaning and splitting
 ├── online_shoppers_intention.csv
 ├── requirements.txt
 ├── Dockerfile                  Docker image configuration
+├── Jenkinsfile                 Jenkins pipeline
 └── README.md
 ```
 
@@ -326,11 +499,12 @@ smartshop/
 | Joblib | Loading the exported model |
 | Docker | API containerization |
 | Pytest | Automated testing |
+| GitHub Actions | CI/CD pipeline |
+| Jenkins | CI/CD pipeline on our own server |
+| GHCR | Docker image registry |
 
 ## Future Work
 
 The project can be extended with:
-- Continuous Integration and Continuous Deployment (CI/CD).
-- Automated Docker image building and publishing.
 - Automated API deployment.
 - Model monitoring and performance tracking.
